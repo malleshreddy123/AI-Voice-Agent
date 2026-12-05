@@ -1,0 +1,10 @@
+{
+  "name": "nivasaa-voice-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Live audio bridge between Exotel AgentStream and the NIVASAA CRM AI employees",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node src/server.js", "test": "node --test" },
+  "dependencies": { "ws": "^8.18.0" }
+}

@@ -42,6 +42,11 @@ test('health reports the CRM link and that no conversation engine is attached', 
   assert.deepEqual(await (await fetch(`${g.http}/health`)).json(), { ok: true, crm: 'ok', live_calls: 0, conversation_engine: false });
   await g.gateway.close();
 });
+test('health shows the conversation engine once it is switched on', async () => {
+  const g = await gatewayWith({ crm: fakeCrm(), config: { ...config, conversationEngine: true } });
+  assert.equal((await (await fetch(`${g.http}/health`)).json()).conversation_engine, true);
+  await g.gateway.close();
+});
 test('Exotel is given an audio address only for a call the CRM knows', async () => {
   const g = await gatewayWith({ crm: fakeCrm() });
   const known = await fetch(`${g.http}/exotel/resolve?CallSid=CA1&CallFrom=0741`);

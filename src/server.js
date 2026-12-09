@@ -5,11 +5,12 @@ import { WebSocketServer } from 'ws';
 import { loadConfig } from './config.js';
 import { createCrm } from './crm.js';
 import { runSession } from './session.js';
+import { conversationEngine } from './engine.js';
 
 const same = (a, b) => timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 const send = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 
-export function createGateway({ config = loadConfig(), crm = createCrm(config), createEngine = null, log = console } = {}) {
+export function createGateway({ config = loadConfig(), crm = createCrm(config), log = console, createEngine = config.conversationEngine ? conversationEngine({ crm, config, log }) : null } = {}) {
   const sessions = new Set();
   let crmLink = 'not checked';
   const checkCrm = async () => {
@@ -56,6 +57,7 @@ export function createGateway({ config = loadConfig(), crm = createCrm(config), 
     async close() {
       for (const s of [...sessions]) s.finish('gateway_shutdown');
       wss.close();
+      await createEngine?.settle?.(); // let ended calls hand their notes to the CRM first
       await new Promise(resolve => server.close(resolve));
     },
   };

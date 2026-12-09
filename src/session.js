@@ -2,8 +2,8 @@ import { chunkPcm, clearMessage, formatProblem, markMessage, mediaMessage, parse
 
 /**
  * One customer call. Everything a call needs lives in this closure, so two calls can never share state.
- * `createEngine(context, voice)` supplies the AI employee's conversation; it is added in the next phase.
- * Until then a call that reaches the gateway is ended at once rather than left in silence.
+ * `createEngine(context, voice)` supplies the AI employee's conversation (see engine.js).
+ * With none attached a call that reaches the gateway is ended at once rather than left in silence.
  */
 export function runSession({ ws, ticket, crm, config, createEngine, onDone, log = console }) {
   const stats = { framesIn: 0, bytesIn: 0, framesOut: 0, bytesOut: 0, bad: 0 };
@@ -34,7 +34,7 @@ export function runSession({ ws, ticket, crm, config, createEngine, onDone, log 
     clearTimeout(startTimer); clearTimeout(maxTimer); clearTimeout(idle);
     try { engine?.onEnd?.(reason); } catch (e) { log.error(tag(), 'engine end failed:', e instanceof Error ? e.message : e); }
     // Only a call the CRM has verified is reported on; unverified connections leave no trace in the CRM.
-    if (sessionId) void crm.event(ticket, type, { reason, seconds: Math.round((Date.now() - began) / 1000), frames_in: stats.framesIn, frames_out: stats.framesOut, bad_messages: stats.bad, ...detail });
+    if (sessionId) void crm.event(ticket, type, { reason, seconds: Math.round((Date.now() - began) / 1000), frames_in: stats.framesIn, frames_out: stats.framesOut, bad_messages: stats.bad, ...(engine?.stats?.() ?? {}), ...detail });
     log.log(tag(), `ended: ${reason}`);
     // Closing the stream hands the call back to the Exotel flow, which then hangs up.
     if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) ws.close(type === 'stream_ended' ? 1000 : 1011);
@@ -54,7 +54,8 @@ export function runSession({ ws, ticket, crm, config, createEngine, onDone, log 
     sessionId = r.data.session_id; streamSid = msg.streamSid; sampleRate = Number(r.data.sample_rate);
     const problem = formatProblem(msg.format, sampleRate);
     if (problem) return finish('format_mismatch', 'format_mismatch', { detail: problem.slice(0, 200) });
-    const context = { sessionId, agentId: r.data.agent_id, agent: r.data.agent, lead: r.data.lead, project: r.data.project, sampleRate };
+    // The ticket lets the conversation speak for this one call only; it is never logged.
+    const context = { ticket, sessionId, agentId: r.data.agent_id, agent: r.data.agent, lead: r.data.lead, project: r.data.project, sampleRate };
     try { engine = createEngine ? await createEngine(context, voice) : null; }
     catch (e) { log.error(tag(), 'engine failed to start:', e instanceof Error ? e.message : e); return finish('engine_start_failed', 'stream_error'); }
     if (ended) return;

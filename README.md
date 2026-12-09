@@ -1,178 +1,109 @@
-# NIVASAA AI Voice Gateway — standalone Railway service
+# NIVASAA AI Voice Gateway (v2: live conversation)
 
-## Important: Phase 4 transport only; live calling stays OFF
+An always-on service that carries live call audio between Exotel (AgentStream / Voicebot applet) and the
+CRM's AI employees. It replaces v1 (audio transport only) and adds the conversation itself.
 
-This is the complete existing Phase 4 Voice Gateway, packaged as a standalone repository.
-It includes the HTTP health endpoint, Exotel resolver, bidirectional WebSocket audio transport,
-secure CRM adapter, timeouts, interruption controls and isolated per-call state.
+## What changed in v2
 
-It does **not yet contain the Phase 5 Sarvam streaming speech recognition, speech synthesis,
-or AI conversation engine**. No fake speech or echo engine is attached in production.
-A verified stream reaching this service without an engine closes immediately and records
-`no_engine`. The echo engine in tests is a stand-in only.
+- `src/vad.js` finds where the customer starts and stops speaking.
+- `src/engine.js` runs the call: greeting, one answer per thing the customer says, stopping the AI
+  employee's voice when the customer talks over it, checking on a quiet line, hanging up after the
+  goodbye, and asking the CRM to write the call notes.
+- `/health` now reports `"conversation_engine": true`.
 
-Deploying this repository cannot enable calling: there is no enable-calling endpoint or
-variable here. Keep the CRM live-calling switch OFF. CRM connectivity alone does not mean
-an AI employee can speak. Railway deployment and CRM connectivity must be verified first;
-conversation-engine integration, provider verification, consent/DND checks and an explicitly
-approved controlled call test are also required before live calling is enabled.
+**What the AI employee says is decided inside the CRM, not here.** For every turn this service sends the
+customer's audio to the CRM; the CRM recognises the speech, answers from the AI employee's saved setup and
+approved project information, and returns the spoken reply. So this service still holds **no** database
+key, Exotel key, Sarvam key or AI key, and **no new variables are required**.
 
-## Contents
+## Live calling stays OFF
 
-- `src/server.js`: HTTP service, `/health`, `/exotel/resolve`, `/stream`, graceful shutdown.
-- `src/crm.js`: server-to-server authenticated CRM gateway integration.
-- `src/session.js`: independent sessions, audio dispatch, interruption and hang-up controls.
-- `src/protocol.js`: Exotel JSON events and 16-bit PCM framing.
-- `src/config.js`: environment-based configuration.
-- `test/`: protocol and stand-in CRM/WebSocket tests; no real calls or provider charges.
-- `package.json`, `package-lock.json`, `Dockerfile`, `railway.toml`, `.env.example`, `.gitignore`.
+Deploying this cannot place or enable calls. The live-calling switch exists only inside the CRM, and the CRM
+refuses to greet or answer on any call while it is off. Keep it off until a single controlled test call
+is approved.
 
-## Upload to your empty GitHub repository
+## Update your GitHub repository
 
-1. Extract the ZIP. Open its `AI-Voice-Agent` folder.
-2. Copy **the contents of that folder** into the root of your empty repository,
-   `malleshreddy123/AI-Voice-Agent`, including `.env.example`, `.gitignore` and `.dockerignore`.
-   Do not create another nested `voice-gateway` folder.
-3. Commit and push using GitHub Desktop, or use these commands from that folder:
+1. Extract the ZIP and open its `AI-Voice-Agent` folder.
+2. Copy **the contents of that folder** over the files in your `AI-Voice-Agent` repository root, replacing
+   existing files (new files: `src/engine.js`, `src/vad.js`, `test/engine.test.js`).
+3. Commit and push. Railway redeploys automatically.
 
 ```sh
-git init
 git add .
-git commit -m "Add standalone NIVASAA Voice Gateway"
-git branch -M main
-git remote add origin https://github.com/malleshreddy123/AI-Voice-Agent.git
-git push -u origin main
+git commit -m "Voice Gateway v2: live conversation"
+git push
 ```
 
-These instructions are for your **new empty repository only**. Do not run them in the CRM
-repository. No repository metadata is included in this ZIP, and no existing Lovable Git
-connection needs to change.
+Run these only in the `AI-Voice-Agent` repository, never in the CRM repository.
 
-## Railway deployment
+## Railway
 
-1. Railway → New Project → Deploy from GitHub repo → choose `AI-Voice-Agent`.
-2. Leave Root Directory at the repository root (`/`); do **not** set it to `voice-gateway`.
-3. Railway reads `railway.toml` and builds the root `Dockerfile` using Node 20 and `npm ci`.
-4. Add `GATEWAY_SECRET` and `CRM_GATEWAY_URL` in Railway Variables before deployment.
-5. `GATEWAY_SECRET` must equal the shared secret already saved privately in the CRM as
-   `VOICE_GATEWAY_SECRET`. Retrieve your saved value privately; do not paste it into chat
-   or commit it. This package does not contain that value.
-6. `CRM_GATEWAY_URL` is the existing HTTPS CRM `voice-gateway` function endpoint, not the
-   published CRM website URL. Request the correct endpoint privately if you do not have it.
-   Startup refuses to run when the secret or HTTPS endpoint is missing.
-7. Settings → Networking → Generate Domain. Railway provides `PORT` and
-   `RAILWAY_PUBLIC_DOMAIN`; do not hardcode a port. Optional `PUBLIC_HOST` is a hostname only.
-8. Open `https://YOUR-RAILWAY-DOMAIN/health?check=1`.
+Nothing to change. Keep the two existing variables:
 
-Expected Phase 4 response when CRM connectivity succeeds:
-
-```json
-{"ok":true,"crm":"ok","live_calls":0,"conversation_engine":false}
-```
-
-`ok` means the HTTP process is alive; `crm` must separately be `ok` for connectivity.
-The Railway `/health` check is a liveness check, not permission to place calls.
-Use `?check=1` to force a fresh CRM check because a successful normal check is cached.
-
-- `secret rejected`: Railway's shared secret does not match the CRM.
-- `CRM secret not set`: the CRM side has no configured shared secret.
-- `unreachable`: check the configured CRM endpoint, availability and network connectivity.
-- `conversation_engine:false`: expected at Phase 4; listening and speaking are not attached.
-
-Send only your Railway public domain and the non-secret health result for verification.
-Do not enable calling or place a real call just to test deployment.
-
-## Environment settings
-
-See `.env.example`; all sensitive values are intentionally blank.
-
-| Variable | Required | Default / purpose |
+| Variable | Required | Purpose |
 | --- | --- | --- |
-| `GATEWAY_SECRET` | Yes | Shared CRM secret, passed only in a server-side Authorization header |
-| `CRM_GATEWAY_URL` | Yes | Existing HTTPS CRM gateway function URL |
-| `PORT` | Railway supplies | 8080 locally |
-| `RAILWAY_PUBLIC_DOMAIN` | Railway supplies | Public hostname for generated secure stream URLs |
-| `PUBLIC_HOST` | No | Override public hostname, without scheme or path |
-| `STREAM_KEY` | No | Extra resolver key; also append `?key=...` to Exotel resolver configuration |
-| `MAX_SESSIONS` | No | 50 simultaneous connections |
-| `START_TIMEOUT_MS` | No | 10000 milliseconds to receive the stream start event |
-| `IDLE_TIMEOUT_MS` | No | 15000 milliseconds without incoming audio |
-| `MAX_CALL_MS` | No | 900000 milliseconds per call |
+| `GATEWAY_SECRET` | Yes | Same value as the CRM's privately stored `VOICE_GATEWAY_SECRET` |
+| `CRM_GATEWAY_URL` | Yes | Existing HTTPS CRM `voice-gateway` function endpoint |
+| `PORT`, `RAILWAY_PUBLIC_DOMAIN` | Railway supplies | |
+| `PUBLIC_HOST` | No | Public hostname override, no scheme or path |
+| `STREAM_KEY` | No | Extra lock; Exotel's address must then end with `?key=<value>` |
+| `MAX_SESSIONS` | No | 50 simultaneous calls |
+| `START_TIMEOUT_MS` | No | 10000 |
+| `IDLE_TIMEOUT_MS` | No | 15000 (no audio from Exotel) |
+| `MAX_CALL_MS` | No | 900000 (15 minutes) |
+| `QUIET_MS` | No | 8000: how long the customer may stay quiet before the AI employee checks on them |
+| `CONVERSATION_ENGINE` | No | `off` returns to transport only (calls end at once). Not a calling switch |
 
-## Exotel integration — configure only for the approved test phase
-
-The CRM remains responsible for authorized outbound initiation, agent-to-Exophone mapping,
-CallerId, consent/DND eligibility, provider credentials and callback verification.
-This service does not initiate Exotel calls and cannot override caller ID.
-
-The Voicebot resolver address is:
-
-```text
-https://YOUR-RAILWAY-DOMAIN/exotel/resolve
-```
-
-Exotel supplies `CallSid`. With optional `STREAM_KEY`, configure the resolver address with
-`?key=YOUR-PRIVATE-STREAM-KEY`; Exotel must also supply `CallSid`. Do not put a real key in
-this README. Avoid access logs that record resolver or WebSocket query strings.
-
-The resolver asks the CRM for a short-lived call ticket and returns:
+After the redeploy open `https://YOUR-RAILWAY-DOMAIN/health?check=1`. Expected:
 
 ```json
-{"url":"wss://YOUR-RAILWAY-DOMAIN/stream?ticket=SHORT-LIVED-TICKET&sample-rate=8000"}
+{"ok":true,"crm":"ok","live_calls":0,"conversation_engine":true}
 ```
 
-Only recently initiated CRM calls can resolve. The CRM validates tickets, call IDs, expiry,
-replay restrictions and live-calling eligibility before returning the pinned agent/lead/project
-context. The gateway never holds a database key, Exotel key or Sarvam key.
+`conversation_engine:true` means the conversation logic is loaded. It does not mean a call has been
+tested: real Exotel audio is only proven by the controlled test call.
 
-Supported incoming events: `connected`, `start`, `media`, `dtmf`, `mark`, `stop`.
-Outgoing events: `media`, `mark`, `clear`. The CRM chooses 8000, 16000 or 24000 Hz;
-the Exotel start message must announce matching 16-bit raw PCM. Wrong audio formats close
-and report the stream. Silence, malformed messages, failures and dropped connections are
-handled without sharing state between calls.
+## Exotel call flow (set up once, before the test call)
 
-Exotel's exact account-specific applet configuration and real bidirectional audio are not
-verified by packaging or the stand-in tests. Complete those checks during the approved test
-phase, not by enabling all agents at deployment.
+1. Exotel dashboard → App Bazaar → create a new flow (app).
+2. Add the **Voicebot** applet as the first step. Choose the dynamic URL option and enter
+   `https://YOUR-RAILWAY-DOMAIN/exotel/resolve` (add `?key=YOUR-STREAM-KEY` only if `STREAM_KEY` is set).
+   Exotel adds `CallSid` itself; the gateway answers with the one-call audio address
+   `wss://YOUR-RAILWAY-DOMAIN/stream?ticket=...&sample-rate=8000`.
+3. Keep the audio at 16-bit raw PCM, 8000 Hz (the CRM's saved rate). A different format is refused and recorded.
+4. Add a **Hangup** applet after the Voicebot applet, so the call ends when the AI employee finishes.
+5. Save the flow and note its **App ID**. It is entered in the CRM together with the AI employee's Exophone.
 
-## Future conversation adapter (not part of this export)
+Calls are started only by the CRM, which sets the caller ID from the AI employee's assigned Exophone and
+checks consent, do-not-call and calling hours first. This service cannot start a call.
 
-The existing `createGateway({ createEngine })` extension passes validated CRM context and
-`voice.speak(pcm, mark)`, `voice.interrupt()` and `voice.hangUp(reason)` controls to an engine.
-An engine can implement `onAudio`, `onDtmf`, `onMark` and `onEnd`.
-Only authorized, approved configuration should be consumed. Keep original agents and their
-IDs and configurations in the CRM; do not create a second agent editor or copy agents into
-Exotel. Transcript/outcome persistence is completed with the future conversation adapter;
-the transport currently reports stream lifecycle statistics and errors through the CRM.
+## How a call runs
+
+1. Exotel asks `/exotel/resolve`; an address is given only for a call the CRM started minutes ago.
+2. The audio connection carries a two-minute signed ticket valid for one call and one connection.
+3. The AI employee greets, then listens. About 0.7 s of quiet ends the customer's sentence.
+4. Speaking over the AI employee stops its voice at once; the CRM is told which line was not fully heard.
+5. 8 s of quiet: "can you hear me?"; a second time: a polite goodbye and hang-up.
+6. If the CRM cannot answer (live calling switched off, credits exhausted, repeated errors) the call is
+   ended rather than left silent.
+7. When the call ends the CRM writes the summary, answers, score, site-visit and follow-up flags, and any
+   "do not call again" request, against the call's own company only.
 
 ## Local install and tests
 
-Node 20 or newer is required. The lock file pins the dependency versions.
+Node 20 or newer.
 
 ```sh
 npm ci
 npm test
 ```
 
-Tests run against an in-memory stand-in CRM and local WebSockets. They do not contact
-Exotel or Sarvam, place calls or change CRM data.
+28 tests run against a stand-in CRM and local connections. They contact no provider, place no calls and
+change no CRM data.
 
-To run locally after privately filling a copy of `.env.example` named `.env`:
+## Security
 
-```sh
-node --env-file=.env src/server.js
-```
-
-`npm start` reads the hosting environment directly (Railway injects it).
-
-## Security and operations
-
-- Never commit `.env`, tokens, tickets, call audio, transcripts or gateway secrets.
-- Only the shared gateway secret is needed here; no CRM database/service key is required.
-- Keep the host and CRM endpoint administrator-controlled and use HTTPS/WSS publicly.
-- Do not attach request-query logging: short-lived stream tickets are credentials.
-- Do not pass secrets or customer data in engine error messages; keep diagnostics sanitized.
-- The CRM is still the source of truth and enforces permissions and calling restrictions.
-- Stop/redeploy the service to close active transport connections gracefully.
-- This download makes no changes to the existing CRM, database, production settings or
-  Lovable GitHub connection.
+- Never commit `.env`, tokens, tickets, call audio, transcripts or the gateway secret.
+- Do not enable request-query logging: stream tickets are short-lived credentials.
+- The CRM remains the source of truth for AI employees, permissions and calling restrictions.

@@ -14,5 +14,9 @@ export function loadConfig(env = process.env) {
     startTimeoutMs: number(env.START_TIMEOUT_MS, 10_000),
     idleTimeoutMs: number(env.IDLE_TIMEOUT_MS, 15_000),
     maxCallMs: number(env.MAX_CALL_MS, 15 * 60_000),
+    // The AI employee's conversation. CONVERSATION_ENGINE=off makes every call end at once (transport only).
+    conversationEngine: env.CONVERSATION_ENGINE !== 'off',
+    // How long the customer may stay quiet before the AI employee checks they are still there.
+    quietMs: number(env.QUIET_MS, 8000),
   };
 }
